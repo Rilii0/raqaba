@@ -34,6 +34,21 @@ SERVICES = {
     "value_for_money": "Value for money",
 }
 
+# نتايج محفوظة من النوتبوك، لأنها تحتاج الملف الأصلي أو كل التعليقات
+MISSING = pd.Series({"aircraft": 69.8, "ground_service": 39.2, "date_flown": 38.8, "route": 38.7, "traveller_type": 38.6,
+                     "entertainment": 34.2, "food_bev": 21.0, "seat_comfort": 8.1, "cabin_service": 8.1, "cabin": 4.1,
+                     "value_for_money": 3.0, "overall": 2.9, "recommended": 2.3})
+SERVICE_AVERAGE = pd.Series({"Cabin crew": 3.19, "Seat comfort": 2.95, "Food & drinks": 2.91, "Entertainment": 2.86, "Ground service": 2.69})
+ELBOW = pd.Series({2: 30363.78, 3: 19092.84, 4: 14584.25, 5: 11451.05, 6: 9862.47})
+SILHOUETTE = pd.Series({2: 0.61, 3: 0.50, 4: 0.45, 5: 0.46, 6: 0.42})
+WORDS_NO = pd.Series({"hours": 0.034, "service": 0.028, "time": 0.025, "delayed": 0.025, "customer": 0.024,
+                      "hour": 0.023, "told": 0.023, "fly": 0.021, "airport": 0.021, "did": 0.021})
+WORDS_YES = pd.Series({"good": 0.047, "service": 0.035, "food": 0.035, "time": 0.033, "staff": 0.031,
+                       "seat": 0.031, "cabin": 0.031, "class": 0.029, "crew": 0.028, "seats": 0.027})
+WORDS_OTHER = pd.Series({"seats": 0.031, "seat": 0.029, "service": 0.027, "time": 0.027, "good": 0.025,
+                         "crew": 0.024, "staff": 0.024, "food": 0.024, "cabin": 0.023, "check": 0.020})
+POSITIVE = pd.Series({"yes": 75.5, "no": 3.5})
+
 # ---------------------------------------------------------------- الشكل
 st.markdown(
     """
@@ -172,8 +187,20 @@ def monthly_forecast(df):
     d["roll_3"] = d["y"].shift(1).rolling(3).mean()
     d = d.dropna()
     x, y = d.drop(columns="y"), d["y"]
-    guess = LinearRegression().fit(x[:-24], y[:-24]).predict(x[-24:])
-    return s, pd.Series(guess, index=y.index[-24:]), mean_absolute_error(y[-24:], guess)
+    guesses = {
+        "Linear Regression": LinearRegression().fit(x[:-24], y[:-24]).predict(x[-24:]),
+        "Seasonal Naive": x["lag_12"][-24:].values,
+        "Random Forest": RandomForestRegressor(100, random_state=0).fit(x[:-24], y[:-24]).predict(x[-24:]),
+    }
+    return s, pd.DataFrame(guesses, index=y.index[-24:])
+
+
+def split_series(s):
+    # فصل السلسلة إلى اتجاه وموسمية وباقي (additive)، نفس طريقة seasonal_decompose
+    trend = s.rolling(12).mean().rolling(2).mean().shift(-6)
+    seasonal = (s - trend).groupby(s.index.month).mean()
+    seasonal = pd.Series(s.index.month.map(seasonal - seasonal.mean()), index=s.index)
+    return {"Trend": trend, "Seasonal": seasonal, "Residual": s - trend - seasonal}
 
 
 @st.cache_data
@@ -231,6 +258,28 @@ def simple_bars(values, text, title, top=None):
     fig.update_xaxes(tickangle=0)
     fig.update_yaxes(title=title, range=[0, top or values.max() * 1.18])
     return fig
+
+
+def line_chart(series, title, low=None, high=None, dots=False):
+    # خط لرسمة وحدة
+    fig = go.Figure(go.Scatter(x=series.index, y=series.values, mode="markers" if dots else "lines", line=dict(color=BLUE, width=2.5)))
+    fig.update_yaxes(title=title, range=[low, high] if high else None)
+    return fig
+
+
+def box_chart(columns, title, high):
+    # صندوق لكل عمود، محسوب من الربيع الأول والوسيط والربيع الثالث
+    fig, outliers = go.Figure(), 0
+    for column, label in columns.items():
+        x = df[column].dropna()
+        q1, q2, q3 = x.quantile([0.25, 0.5, 0.75])
+        inside = x[(x >= q1 - 1.5 * (q3 - q1)) & (x <= q3 + 1.5 * (q3 - q1))]
+        outliers += len(x) - len(inside)
+        fig.add_trace(go.Box(name=label, x=[label], q1=[q1], median=[q2], q3=[q3], lowerfence=[inside.min()], upperfence=[inside.max()],
+                             line=dict(color=BLUE), fillcolor="#DFE8F6", width=0.5))
+    fig.update_layout(showlegend=False)
+    fig.update_yaxes(title=title, range=[0.5, high + 0.5])
+    return fig, outliers
 
 
 def status(rate):
@@ -319,7 +368,35 @@ RAQABA studies this contradiction and predicts the recommendation from the ratin
 # ================================================================ 2
 elif page == "Data exploration":
     page_title("Explore the reviews: the airlines, the passengers and the services.")
-    airlines_tab, passengers_tab, services_tab = st.tabs(["Airlines", "Passengers", "Services"])
+    cleaning_tab, airlines_tab, passengers_tab, services_tab = st.tabs(["Data cleaning", "Airlines", "Passengers", "Services"])
+
+    with cleaning_tab:
+        rows = [
+            ("Original file", "", "131,895"),
+            ("Remove the empty rows", "65,948", "65,947"),
+            ("Remove the repeated reviews", "4,764", "61,183"),
+            ("Remove the reviews without a recommendation", "1,422", "59,761"),
+        ]
+        body = "".join(f"<tr><td>{n}</td><td class='n low'>{o}</td><td class='n good'>{k}</td></tr>" for n, o, k in rows)
+        st.markdown(f"<div class='board'><table><tr><th>Step</th><th class='n'>Removed</th><th class='n'>Rows left</th></tr>{body}</table></div>",
+                    unsafe_allow_html=True)
+
+        st.subheader("Missing values in each column")
+        fig = simple_bars(MISSING, "{:.1f}%", "Missing values (%)")
+        fig.update_xaxes(tickangle=-40)
+        show(fig, 380)
+        st.write("This is after removing the empty and repeated rows. The missing ratings stayed empty, because the passenger did not rate the service. "
+                 "They are filled with the median only when we train the model.")
+
+        st.subheader("Checking outliers in the ratings")
+        fig, services_out = box_chart(SERVICES, "Rating (1 to 5)", 5)
+        show(fig)
+        st.subheader("Checking outliers in the overall rating")
+        fig, overall_out = box_chart({"overall": "Overall rating"}, "Rating (1 to 10)", 10)
+        fig.update_xaxes(range=[-2, 2])
+        show(fig, 340)
+        st.markdown(f"<div class='note'>Outliers found: <b>{services_out + overall_out}</b>. All the ratings are inside the correct range. "
+                    "The line inside each box is the median.</div>", unsafe_allow_html=True)
 
     with airlines_tab:
         a, b, c = st.columns(3)
@@ -369,14 +446,22 @@ elif page == "Data exploration":
                 show(simple_bars(rate, "{:.1f}%", "Recommendation rate (%)", 100), 330)
 
     with services_tab:
+        st.subheader("Average rating of each service")
+        show(simple_bars(SERVICE_AVERAGE, "{:.2f}", "Average rating (out of 5)", 5), 330)
+        st.caption("Calculated from the original file, before cleaning.")
         st.subheader("Average ratings by recommendation")
         means = df.groupby("recommended")[list(SERVICES)].mean()
         show(compare_bars(list(SERVICES.values()), means.loc["no"], means.loc["yes"]))
         st.write("Passengers who recommend give about 4 out of 5 for every service, and the others give about 2 or less.")
         st.subheader("What is related to the recommendation?")
-        names = {"overall": "Overall rating", **SERVICES}
-        corr = df[list(names)].corrwith(df["recommended_number"]).rename(names).sort_values(ascending=False)
-        show(simple_bars(corr, "{:.2f}", "Correlation with recommendation", 1.1), 340)
+        names = {"overall": "Overall rating", **SERVICES, "recommended_number": "Recommendation"}
+        corr = df[list(names)].corr().rename(index=names, columns=names)
+        fig = go.Figure(go.Heatmap(z=corr.values, x=[c.replace(" ", "<br>", 1) for c in corr.columns], y=list(corr.index), texttemplate="%{z:.2f}",
+                                   colorscale=[[0, "#EAF1FB"], [0.5, "#7FA3D6"], [1, BLUE]], xgap=2, ygap=2, showscale=False))
+        fig.update_xaxes(tickangle=0, tickfont_size=11)
+        fig.update_yaxes(autorange="reversed")
+        show(fig, 460)
+        st.caption("A number close to 1 means a strong relation. The last row shows the relation with the recommendation.")
         st.write("The overall rating summarizes the whole trip. Among the services, value for money has the strongest relation.")
 
 # ================================================================ 3
@@ -461,6 +546,14 @@ elif page == "Machine learning":
         fig.update_yaxes(title="PC2")
         show(fig, 420)
         st.caption("The chart shows a sample of 3,000 passengers. Each point is one passenger.")
+        st.subheader("Why three groups? (Elbow method)")
+        fig = line_chart(ELBOW, "Distance to center (Inertia)", 0, 33000)
+        fig.update_traces(mode="lines+markers", marker=dict(size=9))
+        fig.update_xaxes(title="Number of groups", dtick=1)
+        show(fig, 330)
+        st.write("The biggest drop is from 2 to 3 groups, and after that the line goes down slowly. "
+                 f"The silhouette score is higher for 2 groups ({SILHOUETTE[2]:.2f}) than for 3 ({SILHOUETTE[3]:.2f}), "
+                 "but we chose 3 because it shows the hesitant passengers.")
         st.markdown("<div class='note'>The hesitant group is the most important for airlines, because better services may change their opinion. "
                     "Their lowest ratings are for food and ground service.</div>", unsafe_allow_html=True)
 
@@ -526,7 +619,11 @@ elif page == "Time and text analysis":
     time_tab, text_tab = st.tabs(["Over time", "Comments"])
 
     with time_tab:
-        series, guess, error = monthly_forecast(df)
+        series, guesses = monthly_forecast(df)
+        st.subheader("Number of reviews in each month")
+        show(line_chart(df.set_index("review_date").resample("MS").size(), "Number of reviews"), 280)
+        st.write("There were only 757 reviews from 2002 to 2010, so we study the period from 2011 to June 2019.")
+
         st.subheader("The recommendation rate went down over the years")
         years = st.slider("Years", 2011, 2019, (2011, 2019))
         part = series[str(years[0]):str(years[1])]
@@ -535,24 +632,47 @@ elif page == "Time and text analysis":
         show(fig, 320)
         st.write("We cannot be sure of the reason, because the airlines and the passengers who write reviews may also have changed.")
 
+        st.subheader("Trend and seasons")
+        parts = split_series(series)
+        for col, (name, values) in zip(st.columns(3), parts.items()):
+            with col:
+                st.markdown(f"**{name}**")
+                show(line_chart(values, "", dots=name == "Residual"), 240)
+        st.write("The trend goes down, and a small pattern repeats every year. The residual is what is left after both, and it is close to 0.")
+
         st.subheader("Predicting the last 24 months")
-        actual = series[guess.index[0]:]
-        fig = go.Figure()
-        fig.add_scatter(x=actual.index, y=actual.values, name="Actual", line=dict(color=INK, width=2.5))
-        fig.add_scatter(x=guess.index, y=guess.values, name="Predicted (Linear Regression)", line=dict(color=BLUE, width=2.5, dash="dash"))
-        fig.update_yaxes(title="Recommendation rate (%)", range=[0, 60])
-        show(fig, 340)
-        st.write(f"The prediction is wrong by about {error:.1f} points on average.")
+        actual = series[guesses.index[0]:]
+        fig = go.Figure(go.Scatter(x=actual.index, y=actual.values, name="Actual", line=dict(color=INK, width=3)))
+        for name, color in {"Linear Regression": BLUE, "Seasonal Naive": "#E0A100", "Random Forest": "#A8322A"}.items():
+            fig.add_scatter(x=guesses.index, y=guesses[name], name=name, line=dict(color=color, width=2, dash="dash"))
+        fig.update_yaxes(title="Recommendation rate (%)", range=[0, 65])
+        show(fig, 360)
+        rows = "".join(f"<tr><td>{n}</td><td class='n {'good' if n == 'Linear Regression' else ''}'>{mean_absolute_error(actual, guesses[n]):.1f} points</td></tr>" for n in guesses)
+        st.markdown(f"<div class='board'><table style='min-width:0'><tr><th>Method</th><th class='n'>Average error</th></tr>{rows}</table></div>", unsafe_allow_html=True)
+        st.write("Linear Regression is the best here. Random Forest cannot predict numbers lower than what it saw in training, so its line stayed flat.")
 
     with text_tab:
+        a, b = st.columns(2, gap="large")
+        for col, title, words in [(a, "Top words: said no", WORDS_NO), (b, "Top words: said yes", WORDS_YES)]:
+            with col:
+                st.subheader(title)
+                fig = simple_bars(words, "{:.3f}", "Importance (TF-IDF)", 0.055)
+                fig.update_traces(textfont_size=10)
+                fig.update_xaxes(tickangle=-45)
+                show(fig, 330)
+        st.write("Passengers who said no write about hours, delays and the airport. Passengers who said yes write about the food, the seat and the crew.")
+        st.caption("From a sample of 400 comments, 200 from each group.")
+
         st.subheader("Top words: liked the seat and crew but said no")
         show(simple_bars(top_words(contradiction["customer_review"].tolist()), "{:.3f}", "Importance (TF-IDF)"), 340)
         st.write("They write about time, hours, the airport, check-in and delays, which are mostly problems outside the plane.")
+        st.subheader("Top words: liked the other services but said no")
+        show(simple_bars(WORDS_OTHER, "{:.3f}", "Importance (TF-IDF)"), 340)
+        st.write("These are 487 passengers who gave the food, entertainment, ground service and value an average of 4 or more. Their top words are about the seats.")
+
         st.subheader("Are the comments positive or negative?")
-        st.markdown("""<div class="tags">
-<div class="tag"><b>75.5%</b><span>positive comments from passengers who said yes</span></div>
-<div class="tag"><b>3.5%</b><span>positive comments from passengers who said no</span></div>
-<div class="tag"><b>86%</b><span>of the time, the model matched the real recommendation</span></div></div>""", unsafe_allow_html=True)
+        show(simple_bars(POSITIVE, "{:.1f}%", "Positive comments (%)", 100), 320)
+        st.write("The model's opinion matched the real recommendation in 86 of every 100 comments.")
         st.caption("From the project notebook: a ready model from Hugging Face read a sample of 400 comments, 200 from each group.")
 
 # ================================================================ 7
