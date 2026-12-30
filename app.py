@@ -9,6 +9,8 @@ from sklearn.cluster import KMeans
 from sklearn.decomposition import PCA
 from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
 from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS, TfidfVectorizer
+from sklearn.linear_model import LinearRegression
+from sklearn.metrics import accuracy_score, confusion_matrix, f1_score, mean_absolute_error, root_mean_squared_error
 from sklearn.metrics.pairwise import cosine_similarity
 from sklearn.model_selection import train_test_split
 from sklearn.pipeline import make_pipeline
@@ -37,7 +39,7 @@ st.markdown(
     """
 <style>
 @import url('https://fonts.googleapis.com/css2?family=B612+Mono:wght@400;700&family=Poppins:wght@400;500;600;700&display=swap');
-.stApp, .stApp p, .stApp li, .tag span, .say, .say small, .note, .pass small, .stApp label, .stApp button, .stApp input {font-family:'Poppins',sans-serif;}
+.stApp, .stApp p, .stApp li, .tag span, .info div, .say, .say small, .note, .pass small, .stApp label, .stApp button, .stApp input {font-family:'Poppins',sans-serif;}
 .stApp h1, .stApp h2, .stApp h3 {font-family:'Poppins',sans-serif; color:#1B2A41; letter-spacing:-.01em;}
 .block-container {padding-top:3.2rem; max-width:1180px;}
 
@@ -94,6 +96,10 @@ st.markdown(
 .bar {height:38px; margin-top:.9rem; background:repeating-linear-gradient(90deg,#1B2A41 0 2px,transparent 2px 5px,#1B2A41 5px 9px,transparent 9px 11px);}
 @media (max-width:640px){.pass{flex-direction:column}.pass .stub{width:auto;border-left:0;border-top:2px dashed #C9D5E8}.hero{padding:1.6rem 1.2rem 1rem}}
 
+.info {display:grid; grid-template-columns:repeat(auto-fit,minmax(225px,1fr)); gap:14px; margin:.4rem 0 1rem;}
+.info > div {background:#fff; border-radius:12px; padding:1.1rem 1.25rem; line-height:1.6; color:#1B2A41;}
+.info b {display:block; color:#004AAD; font-size:1.02rem; margin-bottom:.3rem;}
+.gate {font:700 .95rem 'B612 Mono',monospace; color:#5B6B84; margin:0 0 -.6rem;}
 .say {background:#fff; border-radius:12px; padding:1rem 1.2rem; margin:.6rem 0; color:#1B2A41; line-height:1.6;}
 .say small {display:block; color:#5B6B84; margin-bottom:.35rem;}
 .note {background:#DFE8F6; border-radius:12px; padding:.95rem 1.2rem; margin:.7rem 0; color:#1B2A41;}
@@ -124,23 +130,59 @@ def train_models(df):
     x = data[list(SERVICES)]
     x_tr, x_te, yr_tr, yr_te, yc_tr, yc_te = train_test_split(
         x, data["overall"], data["recommended_number"], test_size=0.2, random_state=42)
-    x_tr = x_tr.fillna(x_tr.median())
+    medians = x_tr.median()
+    x_tr, x_te = x_tr.fillna(medians), x_te.fillna(medians)
     reg = make_pipeline(StandardScaler(), RandomForestRegressor(n_estimators=20, max_depth=5, random_state=42)).fit(x_tr, yr_tr)
     clf = make_pipeline(StandardScaler(), RandomForestClassifier(n_estimators=20, max_depth=5, random_state=42)).fit(x_tr, yc_tr)
-    return reg, clf
+    guess = clf.predict(x_te)
+    scores = {
+        "accuracy": accuracy_score(yc_te, guess),
+        "f1": f1_score(yc_te, guess),
+        "rmse": root_mean_squared_error(yr_te, reg.predict(x_te)),
+        "matrix": confusion_matrix(yc_te, guess),
+        "test_size": len(x_te),
+    }
+    return reg, clf, scores
 
 
 @st.cache_data
 def passenger_groups(df):
     # تقسيم المسافرين إلى 3 مجموعات مثل النوتبوك
     people = df.dropna(subset=list(SERVICES)).copy()
-    scaled = StandardScaler().fit_transform(people[list(SERVICES)])
-    people["group"] = KMeans(n_clusters=3, random_state=42).fit_predict(PCA(n_components=2).fit_transform(scaled))
+    points = PCA(n_components=2).fit_transform(StandardScaler().fit_transform(people[list(SERVICES)]))
+    people["PC1"], people["PC2"] = points[:, 0], points[:, 1]
+    people["group"] = KMeans(n_clusters=3, random_state=42).fit_predict(points)
+
+    # تسمية المجموعات حسب نسبة التوصية
+    order = people.groupby("group")["recommended_number"].mean().sort_values(ascending=False).index
+    people["group"] = people["group"].map(dict(zip(order, ["Satisfied", "Hesitant", "Unsatisfied"])))
     table = people.groupby("group")[list(SERVICES) + ["recommended_number"]].mean()
     table["size"] = people["group"].value_counts()
-    table = table.sort_values("recommended_number", ascending=False)
-    table.index = ["Satisfied", "Hesitant", "Unsatisfied"]
-    return table
+    table = table.loc[["Satisfied", "Hesitant", "Unsatisfied"]]
+    return table, people.sample(3000, random_state=42)[["PC1", "PC2", "group"]]
+
+
+@st.cache_data
+def monthly_forecast(df):
+    # نسبة التوصية الشهرية وتوقع آخر 24 شهر مثل النوتبوك
+    s = df.set_index("review_date")["recommended_number"].resample("MS").mean()["2011":"2019-06"] * 100
+    d = pd.DataFrame({"y": s})
+    d["lag_1"] = d["y"].shift(1)
+    d["lag_12"] = d["y"].shift(12)
+    d["roll_3"] = d["y"].shift(1).rolling(3).mean()
+    d = d.dropna()
+    x, y = d.drop(columns="y"), d["y"]
+    guess = LinearRegression().fit(x[:-24], y[:-24]).predict(x[-24:])
+    return s, pd.Series(guess, index=y.index[-24:]), mean_absolute_error(y[-24:], guess)
+
+
+@st.cache_data
+def top_words(texts):
+    # أهم الكلمات في تعليقات المسافرين اللي عجبهم المقعد والطاقم وما أوصوا
+    words = list(ENGLISH_STOP_WORDS) + ["flight", "flights", "airline", "airlines", "plane"]
+    tfidf = TfidfVectorizer(stop_words=words)
+    matrix = tfidf.fit_transform(texts)
+    return pd.Series(matrix.toarray().mean(axis=0), index=tfidf.get_feature_names_out()).nlargest(10)
 
 
 @st.cache_resource
@@ -159,7 +201,7 @@ def build_search(texts):
 
 
 df, contradiction = load_data()
-reg, clf = train_models(df)
+reg, clf, scores = train_models(df)
 
 
 def show(fig, height=360):
@@ -181,11 +223,13 @@ def compare_bars(names, no, yes, label_no="Did not recommend", label_yes="Recomm
     return fig
 
 
-def rate_bars(rate):
-    fig = go.Figure(go.Bar(x=rate.values, y=rate.index, orientation="h", marker_color=BLUE,
-                           text=[f"{v:.1f}%" for v in rate.values], textposition="outside"))
-    fig.update_xaxes(range=[0, 100], visible=False)
-    fig.update_yaxes(autorange="reversed", showgrid=False)
+def simple_bars(values, text, title, top=None):
+    # أعمدة بلون واحد مع الرقم فوق كل عمود
+    names = [str(n).replace(" ", "<br>", 1) for n in values.index]  # الاسم الطويل في سطرين
+    fig = go.Figure(go.Bar(x=names, y=values.values, marker_color=BLUE,
+                           text=[text.format(v) for v in values.values], textposition="outside", cliponaxis=False))
+    fig.update_xaxes(tickangle=0)
+    fig.update_yaxes(title=title, range=[0, top or values.max() * 1.18])
     return fig
 
 
@@ -198,15 +242,30 @@ def status(rate):
 
 
 # ---------------------------------------------------------------- القائمة
-PAGES = ["Check-in hall", "Departures board", "Boarding pass", "The contradiction", "Control tower", "Information desk"]
+PAGES = {
+    "Project overview": "Check-in hall",
+    "Data exploration": "Departures board",
+    "The contradiction": "Baggage claim",
+    "Machine learning": "Control tower",
+    "Prediction": "Boarding pass",
+    "Time and text analysis": "Flight recorder",
+    "RAG assistant": "Information desk",
+}
 with st.sidebar:
     st.markdown('<p class="brand">RAQABA</p><p class="brandsub">Airline passenger experience</p>', unsafe_allow_html=True)
-    page = st.radio("Choose a gate", PAGES, label_visibility="collapsed",
-                    format_func=lambda p: f"Gate {PAGES.index(p) + 1}  ·  {p}")
+    page = st.radio("Choose a gate", list(PAGES), label_visibility="collapsed",
+                    format_func=lambda p: f"Gate {list(PAGES).index(p) + 1}  ·  {p}")
     st.caption("Skytrax airline reviews, 2002 to June 2019")
 
+
+def page_title(text):
+    st.markdown(f"<p class='gate'>Gate {list(PAGES).index(page) + 1} · {PAGES[page]}</p>", unsafe_allow_html=True)
+    st.title(page)
+    st.write(text)
+
+
 # ================================================================ 1
-if page == "Check-in hall":
+if page == "Project overview":
     st.markdown(
         """
 <div class="hero">
@@ -228,61 +287,185 @@ RAQABA studies this contradiction and predicts the recommendation from the ratin
 <div class="tag"><b>94%</b><span>accuracy of the recommendation model</span></div>
 </div>""", unsafe_allow_html=True)
 
-    st.subheader("Where do you want to go?")
+    st.subheader("About the project")
+    st.markdown("""<div class="info">
+<div><b>Background</b>Airlines receive thousands of reviews, and it is difficult to read them all manually. Even one hidden complaint may prevent a passenger from recommending the airline.</div>
+<div><b>Problem</b>Ratings alone can be misleading. Some passengers give high ratings but still do not recommend the airline. The real reason may be hidden in their comments, like delays, lost baggage or unexpected fees.</div>
+<div><b>Solution</b>RAQABA analyzes the passenger experience and predicts satisfaction and recommendation. Its name comes from the Arabic word for monitoring, because it monitors passenger reviews.</div>
+</div>""", unsafe_allow_html=True)
+
+    st.subheader("Our objectives")
+    st.markdown("""
+- **Understand:** analyze real airline reviews to understand the passenger experience.
+- **Discover:** find the hidden reasons why some high ratings end without a recommendation.
+- **Predict:** estimate passenger satisfaction and recommendation.
+- **Support:** build a RAG assistant that answers questions using real reviews.
+""")
+
+    st.subheader("The dataset")
+    st.write("Skytrax Airline Reviews from Kaggle. The columns follow the passenger's trip, from the booking to the review.")
     rows = [
-        ("Gate 2", "Departures board", "Compare the airlines"),
-        ("Gate 3", "Boarding pass", "Predict if a passenger will recommend"),
-        ("Gate 4", "The contradiction", "See why satisfied passengers said no"),
-        ("Gate 5", "Control tower", "Explore the main results"),
-        ("Gate 6", "Information desk", "Ask a question to the reviews"),
+        ("Booking", "Airline, route, cabin class, traveller type, flight date"),
+        ("At the airport", "Ground service"),
+        ("On board", "Aircraft, seat, cabin crew, food, entertainment"),
+        ("After the flight", "Overall rating, value for money, review, recommendation"),
     ]
-    body = "".join(f"<tr><td>{g}</td><td>{n}</td><td class='good'>{d}</td></tr>" for g, n, d in rows)
-    st.markdown(f"<div class='board'><table><tr><th>Gate</th><th>Destination</th><th>What you can do there</th></tr>{body}</table></div>",
-                unsafe_allow_html=True)
-    st.caption("Use the menu on the side to go to a gate.")
+    body = "".join(f"<tr><td>{n}</td><td class='good'>{d}</td></tr>" for n, d in rows)
+    st.markdown(f"<div class='board'><table><tr><th>Stage</th><th>Columns</th></tr>{body}</table></div>", unsafe_allow_html=True)
+    with st.expander("Show a sample of the data"):
+        st.dataframe(df.drop(columns="recommended_number").head(20), hide_index=True)
 
 # ================================================================ 2
-elif page == "Departures board":
-    st.title("Departures board")
-    st.write("Compare the airlines by the share of passengers who recommend them.")
-    a, b, c = st.columns(3)
-    cabin = a.selectbox("Cabin class", ["All"] + sorted(set(df["cabin"]) - {"Not specified"}))
-    traveller = b.selectbox("Traveller type", ["All"] + sorted(set(df["traveller_type"]) - {"Not specified"}))
-    order = c.selectbox("Show first", ["Highest rate", "Lowest rate", "Most reviews"])
-    minimum = st.slider("Minimum number of reviews for each airline", 50, 1000, 500, 50)
+elif page == "Data exploration":
+    page_title("Explore the reviews: the airlines, the passengers and the services.")
+    airlines_tab, passengers_tab, services_tab = st.tabs(["Airlines", "Passengers", "Services"])
 
-    view = df
-    if cabin != "All":
-        view = view[view["cabin"] == cabin]
-    if traveller != "All":
-        view = view[view["traveller_type"] == traveller]
-    table = view.groupby("airline")["recommended_number"].agg(reviews="count", rate="mean")
-    table["rate"] *= 100
-    table = table[table["reviews"] >= minimum]
+    with airlines_tab:
+        a, b, c = st.columns(3)
+        cabin = a.selectbox("Cabin class", ["All"] + sorted(set(df["cabin"]) - {"Not specified"}))
+        traveller = b.selectbox("Traveller type", ["All"] + sorted(set(df["traveller_type"]) - {"Not specified"}))
+        order = c.selectbox("Show first", ["Highest rate", "Lowest rate", "Most reviews"])
+        minimum = st.slider("Minimum number of reviews for each airline", 50, 1000, 500, 50)
 
-    if table.empty:
-        st.info("No airline has this many reviews with these filters. Lower the minimum number of reviews.")
-    else:
-        key = "reviews" if order == "Most reviews" else "rate"
-        table = table.sort_values(key, ascending=order == "Lowest rate")
-        body = ""
-        for name, row in table.head(10).iterrows():
-            text, color = status(row["rate"])
-            body += (f"<tr><td>{html.escape(name)}</td><td class='n'>{int(row['reviews']):,}</td>"
-                     f"<td class='n'>{row['rate']:.1f}%</td><td class='{color}'>{text}</td></tr>")
-        st.markdown("<div class='board'><table><tr><th>Airline</th><th class='n'>Reviews</th><th class='n'>Rate</th><th>Status</th></tr>"
-                    + body + "</table></div>", unsafe_allow_html=True)
-        st.caption(f"Showing {min(10, len(table))} of {len(table)} airlines. Recommended: 60% or more. Mixed: 40% to 60%. Not recommended: less than 40%.")
+        view = df
+        if cabin != "All":
+            view = view[view["cabin"] == cabin]
+        if traveller != "All":
+            view = view[view["traveller_type"] == traveller]
+        table = view.groupby("airline")["recommended_number"].agg(reviews="count", rate="mean")
+        table["rate"] *= 100
+        table = table[table["reviews"] >= minimum]
 
-        st.subheader("Look closer at one airline")
-        airline = st.selectbox("Airline", sorted(table.index))
-        mine = view[view["airline"] == airline][list(SERVICES)].mean()
-        show(compare_bars(list(SERVICES.values()), view[list(SERVICES)].mean(), mine, "All airlines", airline))
+        if table.empty:
+            st.info("No airline has this many reviews with these filters. Lower the minimum number of reviews.")
+        else:
+            key = "reviews" if order == "Most reviews" else "rate"
+            table = table.sort_values(key, ascending=order == "Lowest rate")
+            body = ""
+            for name, row in table.head(10).iterrows():
+                text, color = status(row["rate"])
+                body += (f"<tr><td>{html.escape(name)}</td><td class='n'>{int(row['reviews']):,}</td>"
+                         f"<td class='n'>{row['rate']:.1f}%</td><td class='{color}'>{text}</td></tr>")
+            st.markdown("<div class='board'><table><tr><th>Airline</th><th class='n'>Reviews</th><th class='n'>Rate</th><th>Status</th></tr>"
+                        + body + "</table></div>", unsafe_allow_html=True)
+            st.caption(f"Showing {min(10, len(table))} of {len(table)} airlines. Recommended: 60% or more. Mixed: 40% to 60%. Not recommended: less than 40%.")
+
+            st.subheader("Look closer at one airline")
+            airline = st.selectbox("Airline", sorted(table.index))
+            mine = view[view["airline"] == airline][list(SERVICES)].mean()
+            show(compare_bars(list(SERVICES.values()), view[list(SERVICES)].mean(), mine, "All airlines", airline))
+
+    with passengers_tab:
+        st.subheader("Do passengers recommend the airline?")
+        show(simple_bars(df["recommended"].value_counts(), "{:,.0f}", "Number of passengers"), 320)
+        st.write("More passengers said no than yes, but the two numbers are close.")
+        a, b = st.columns(2, gap="large")
+        for col, name, title in [(a, "traveller_type", "By traveller type"), (b, "cabin", "By cabin class")]:
+            with col:
+                st.subheader(title)
+                known = df[df[name] != "Not specified"]
+                rate = known.groupby(name)["recommended_number"].mean().sort_values(ascending=False) * 100
+                show(simple_bars(rate, "{:.1f}%", "Recommendation rate (%)", 100), 330)
+
+    with services_tab:
+        st.subheader("Average ratings by recommendation")
+        means = df.groupby("recommended")[list(SERVICES)].mean()
+        show(compare_bars(list(SERVICES.values()), means.loc["no"], means.loc["yes"]))
+        st.write("Passengers who recommend give about 4 out of 5 for every service, and the others give about 2 or less.")
+        st.subheader("What is related to the recommendation?")
+        names = {"overall": "Overall rating", **SERVICES}
+        corr = df[list(names)].corrwith(df["recommended_number"]).rename(names).sort_values(ascending=False)
+        show(simple_bars(corr, "{:.2f}", "Correlation with recommendation", 1.1), 340)
+        st.write("The overall rating summarizes the whole trip. Among the services, value for money has the strongest relation.")
 
 # ================================================================ 3
-elif page == "Boarding pass":
-    st.title("Boarding pass")
-    st.write("Rate a trip and the model will predict if this passenger recommends the airline.")
+elif page == "The contradiction":
+    page_title("These passengers rated the seat and the crew 4 or 5 out of 5. Most of them recommend the airline, but some of them said no.")
+
+    liked = df[(df["seat_comfort"] >= 4) & (df["cabin_service"] >= 4)]
+    count = liked[liked["recommended"] == "no"]["airline"].value_counts()
+    airline = st.selectbox("Airline", ["All airlines"] + list(count.index),
+                           format_func=lambda n: n if n == "All airlines" else f"{n} ({count[n]})")
+    if airline != "All airlines":
+        liked = liked[liked["airline"] == airline]
+        texts = contradiction[contradiction["airline"] == airline]
+    else:
+        texts = contradiction
+    no, yes = liked[liked["recommended"] == "no"], liked[liked["recommended"] == "yes"]
+
+    st.markdown(
+        f"""<div class="tags">
+<div class="tag"><b>{len(liked):,}</b><span>liked the seat and the crew</span></div>
+<div class="tag"><b>{len(no):,}</b><span>of them did not recommend</span></div>
+<div class="tag"><b>{len(no) / len(liked) * 100:.1f}%</b><span>contradiction rate</span></div></div>""", unsafe_allow_html=True)
+
+    st.subheader("What was different for them?")
+    others = ["ground_service", "value_for_money", "food_bev", "entertainment"]
+    show(compare_bars([SERVICES[s] for s in others], no[others].mean(), yes[others].mean()))
+    gap = (yes[others].mean() - no[others].mean()).dropna()
+    if len(no) >= 10 and len(gap):
+        st.markdown(f"<div class='note'>The biggest difference is in <b>{SERVICES[gap.idxmax()].lower()}</b>, "
+                    f"{gap.max():.2f} points lower for the passengers who said no.</div>", unsafe_allow_html=True)
+    elif len(no) < 10:
+        st.caption("This airline has fewer than 10 of these passengers, so read the averages with care.")
+
+    st.subheader("Read what they wrote")
+    if st.button("Show another review") or st.session_state.get("review_airline") != airline:
+        st.session_state["review_airline"] = airline
+        st.session_state["review_row"] = int(texts.sample(1).index[0])
+    r = contradiction.loc[st.session_state["review_row"]]
+    st.markdown(f"<div class='say'><small>{html.escape(r['airline'])}, {r['review_date']:%B %Y}. Seat {r['seat_comfort']:.0f}/5, crew {r['cabin_service']:.0f}/5</small>"
+                f"{html.escape(r['customer_review'])}</div>", unsafe_allow_html=True)
+
+# ================================================================ 4
+elif page == "Machine learning":
+    page_title("Two models learn from the ratings, and a third one divides the passengers into groups.")
+    models_tab, groups_tab = st.tabs(["Prediction models", "Passenger groups"])
+
+    with models_tab:
+        st.markdown(f"""<div class="tags">
+<div class="tag"><b>{scores['accuracy'] * 100:.0f}%</b><span>accuracy, predicting the recommendation</span></div>
+<div class="tag"><b>{scores['f1']:.2f}</b><span>F1 score, predicting the recommendation</span></div>
+<div class="tag"><b>{scores['rmse']:.2f}</b><span>RMSE, predicting the overall rating out of 10</span></div></div>""", unsafe_allow_html=True)
+        st.write(f"Both models are Random Forest. The results are from {scores['test_size']:,} reviews that the models did not see in training.")
+
+        st.subheader("Correct and wrong predictions")
+        matrix = scores["matrix"]
+        fig = go.Figure(go.Heatmap(z=matrix, x=["Predicted no", "Predicted yes"], y=["Actual no", "Actual yes"],
+                                   text=[[f"{v:,}" for v in row] for row in matrix], texttemplate="%{text}",
+                                   textfont=dict(size=18), colorscale=[[0, "#DFE8F6"], [1, BLUE]], showscale=False))
+        fig.update_yaxes(autorange="reversed")
+        show(fig, 340)
+        st.markdown(f"<div class='note'>The model said yes for {matrix[0][1]:,} passengers who actually said no. "
+                    "Their ratings were average, so ratings alone do not always explain the decision.</div>", unsafe_allow_html=True)
+
+        st.subheader("What the model looks at the most")
+        imp = pd.Series(clf.named_steps["randomforestclassifier"].feature_importances_, index=list(SERVICES.values()))
+        show(simple_bars(imp.sort_values(ascending=False), "{:.2f}", "Importance"), 340)
+
+    with groups_tab:
+        groups, points = passenger_groups(df)
+        about = {"Satisfied": "High ratings in all services", "Hesitant": "Average ratings, their opinion is not decided",
+                 "Unsatisfied": "Low ratings in all services"}
+        st.markdown('<div class="tags">' + "".join(
+            f"<div class='tag'><b>{row['recommended_number'] * 100:.0f}%</b><span><strong>{name}</strong>, {int(row['size']):,} passengers<br>{about[name]}</span></div>"
+            for name, row in groups.iterrows()) + "</div>", unsafe_allow_html=True)
+        st.caption("The number is the share of each group that recommends the airline. It covers passengers who rated all six services.")
+        st.subheader("The three groups (K-Means and PCA)")
+        fig = go.Figure()
+        for name, color in {"Satisfied": BLUE, "Hesitant": "#E0A100", "Unsatisfied": "#A8322A"}.items():
+            part = points[points["group"] == name]
+            fig.add_scatter(x=part["PC1"], y=part["PC2"], mode="markers", name=name, marker=dict(color=color, size=6, opacity=0.6))
+        fig.update_xaxes(title="PC1")
+        fig.update_yaxes(title="PC2")
+        show(fig, 420)
+        st.caption("The chart shows a sample of 3,000 passengers. Each point is one passenger.")
+        st.markdown("<div class='note'>The hesitant group is the most important for airlines, because better services may change their opinion. "
+                    "Their lowest ratings are for food and ground service.</div>", unsafe_allow_html=True)
+
+# ================================================================ 5
+elif page == "Prediction":
+    page_title("Rate a trip and the model will predict if this passenger recommends the airline.")
 
     examples = {
         "Weak ground service and price": [5, 5, 4, 4, 1, 2],
@@ -336,83 +519,44 @@ elif page == "Boarding pass":
             st.info("Changing one service is not enough. More than one service has to change.")
     st.caption("The model learned from past reviews. It shows what is related to the recommendation, not a proven cause.")
 
-# ================================================================ 4
-elif page == "The contradiction":
-    st.title("The contradiction")
-    st.write("These passengers rated the seat and the crew 4 or 5 out of 5. Most of them recommend the airline, but some of them said no.")
-
-    liked = df[(df["seat_comfort"] >= 4) & (df["cabin_service"] >= 4)]
-    count = liked[liked["recommended"] == "no"]["airline"].value_counts()
-    airline = st.selectbox("Airline", ["All airlines"] + list(count.index),
-                           format_func=lambda n: n if n == "All airlines" else f"{n} ({count[n]})")
-    if airline != "All airlines":
-        liked = liked[liked["airline"] == airline]
-        texts = contradiction[contradiction["airline"] == airline]
-    else:
-        texts = contradiction
-    no, yes = liked[liked["recommended"] == "no"], liked[liked["recommended"] == "yes"]
-
-    st.markdown(
-        f"""<div class="tags">
-<div class="tag"><b>{len(liked):,}</b><span>liked the seat and the crew</span></div>
-<div class="tag"><b>{len(no):,}</b><span>of them did not recommend</span></div>
-<div class="tag"><b>{len(no) / len(liked) * 100:.1f}%</b><span>contradiction rate</span></div></div>""", unsafe_allow_html=True)
-
-    st.subheader("What was different for them?")
-    others = ["ground_service", "value_for_money", "food_bev", "entertainment"]
-    show(compare_bars([SERVICES[s] for s in others], no[others].mean(), yes[others].mean()))
-    gap = (yes[others].mean() - no[others].mean()).dropna()
-    if len(no) >= 10 and len(gap):
-        st.markdown(f"<div class='note'>The biggest difference is in <b>{SERVICES[gap.idxmax()].lower()}</b>, "
-                    f"{gap.max():.2f} points lower for the passengers who said no.</div>", unsafe_allow_html=True)
-    elif len(no) < 10:
-        st.caption("This airline has fewer than 10 of these passengers, so read the averages with care.")
-
-    st.subheader("Read what they wrote")
-    if st.button("Show another review") or st.session_state.get("review_airline") != airline:
-        st.session_state["review_airline"] = airline
-        st.session_state["review_row"] = int(texts.sample(1).index[0])
-    r = contradiction.loc[st.session_state["review_row"]]
-    st.markdown(f"<div class='say'><small>{html.escape(r['airline'])}, {r['review_date']:%B %Y}. Seat {r['seat_comfort']:.0f}/5, crew {r['cabin_service']:.0f}/5</small>"
-                f"{html.escape(r['customer_review'])}</div>", unsafe_allow_html=True)
-
-# ================================================================ 5
-elif page == "Control tower":
-    st.title("Control tower")
-    st.write("The main results of the project in one place.")
-
-    st.subheader("The recommendation rate went down over the years")
-    s = df.set_index("review_date")["recommended_number"].resample("MS").mean()["2011":"2019-06"] * 100
-    years = st.slider("Years", 2011, 2019, (2011, 2019))
-    s = s[str(years[0]):str(years[1])]
-    fig = go.Figure(go.Scatter(x=s.index, y=s.values, line=dict(color=BLUE, width=2.5), hovertemplate="%{x|%b %Y}: %{y:.1f}%<extra></extra>"))
-    fig.update_yaxes(title="Recommendation rate (%)", range=[0, 100])
-    show(fig, 320)
-
-    a, b = st.columns(2, gap="large")
-    with a:
-        st.subheader("By cabin class")
-        show(rate_bars(df[df["cabin"] != "Not specified"].groupby("cabin")["recommended_number"].mean().sort_values(ascending=False) * 100), 250)
-    with b:
-        st.subheader("By traveller type")
-        show(rate_bars(df[df["traveller_type"] != "Not specified"].groupby("traveller_type")["recommended_number"].mean().sort_values(ascending=False) * 100), 250)
-
-    st.subheader("Three types of passengers")
-    groups = passenger_groups(df)
-    about = {"Satisfied": "High ratings in all services", "Hesitant": "Average ratings, their opinion is not decided", "Unsatisfied": "Low ratings in all services"}
-    st.markdown('<div class="tags">' + "".join(
-        f"<div class='tag'><b>{row['recommended_number'] * 100:.0f}%</b><span><strong>{name}</strong>, {int(row['size']):,} passengers<br>{about[name]}</span></div>"
-        for name, row in groups.iterrows()) + "</div>", unsafe_allow_html=True)
-    st.caption("The number is the share of each group that recommends the airline. It covers passengers who rated all six services.")
-
-    st.subheader("What does the model look at the most?")
-    imp = pd.Series(clf.named_steps["randomforestclassifier"].feature_importances_ * 100, index=SERVICES.values()).sort_values(ascending=False)
-    show(rate_bars(imp), 300)
-
 # ================================================================ 6
+elif page == "Time and text analysis":
+    page_title("How the recommendation changed over the years, and what passengers wrote.")
+    time_tab, text_tab = st.tabs(["Over time", "Comments"])
+
+    with time_tab:
+        series, guess, error = monthly_forecast(df)
+        st.subheader("The recommendation rate went down over the years")
+        years = st.slider("Years", 2011, 2019, (2011, 2019))
+        part = series[str(years[0]):str(years[1])]
+        fig = go.Figure(go.Scatter(x=part.index, y=part.values, line=dict(color=BLUE, width=2.5), hovertemplate="%{x|%b %Y}: %{y:.1f}%<extra></extra>"))
+        fig.update_yaxes(title="Recommendation rate (%)", range=[0, 100])
+        show(fig, 320)
+        st.write("We cannot be sure of the reason, because the airlines and the passengers who write reviews may also have changed.")
+
+        st.subheader("Predicting the last 24 months")
+        actual = series[guess.index[0]:]
+        fig = go.Figure()
+        fig.add_scatter(x=actual.index, y=actual.values, name="Actual", line=dict(color=INK, width=2.5))
+        fig.add_scatter(x=guess.index, y=guess.values, name="Predicted (Linear Regression)", line=dict(color=BLUE, width=2.5, dash="dash"))
+        fig.update_yaxes(title="Recommendation rate (%)", range=[0, 60])
+        show(fig, 340)
+        st.write(f"The prediction is wrong by about {error:.1f} points on average.")
+
+    with text_tab:
+        st.subheader("Top words: liked the seat and crew but said no")
+        show(simple_bars(top_words(contradiction["customer_review"].tolist()), "{:.3f}", "Importance (TF-IDF)"), 340)
+        st.write("They write about time, hours, the airport, check-in and delays, which are mostly problems outside the plane.")
+        st.subheader("Are the comments positive or negative?")
+        st.markdown("""<div class="tags">
+<div class="tag"><b>75.5%</b><span>positive comments from passengers who said yes</span></div>
+<div class="tag"><b>3.5%</b><span>positive comments from passengers who said no</span></div>
+<div class="tag"><b>86%</b><span>of the time, the model matched the real recommendation</span></div></div>""", unsafe_allow_html=True)
+        st.caption("From the project notebook: a ready model from Hugging Face read a sample of 400 comments, 200 from each group.")
+
+# ================================================================ 7
 else:
-    st.title("Information desk")
-    st.write("Ask about the passengers who liked the seat and the crew but did not recommend the airline.")
+    page_title("Ask about the passengers who liked the seat and the crew but did not recommend the airline.")
     saved_tab, search_tab = st.tabs(["Answers from the notebook", "Search the reviews yourself"])
 
     # أسئلة الـ RAG الثلاثة مع إجاباتها المحفوظة من النوتبوك
