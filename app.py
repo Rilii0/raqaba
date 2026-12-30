@@ -314,6 +314,7 @@ RAQABA studies this contradiction and predicts the recommendation from the ratin
     st.markdown(f"<div class='board'><table><tr><th>Stage</th><th>Columns</th></tr>{body}</table></div>", unsafe_allow_html=True)
     with st.expander("Show a sample of the data"):
         st.dataframe(df.drop(columns="recommended_number").head(20), hide_index=True)
+        st.caption("None means the passenger did not rate this service.")
 
 # ================================================================ 2
 elif page == "Data exploration":
