@@ -1,0 +1,92 @@
+[
+ {
+  "question": "What bad experience made passengers not recommend this airline?",
+  "reviews": [
+   {
+    "airline": "Qatar Airways",
+    "date": "July 2014",
+    "text": "LHR. In FCO the flight was parked in the middle of nowhere so the boarding experience was terrible. IFE was a shocker - no touchscreens and an inspiring collection of movies and shows. The food was terrible. On the bright side cabin crew were friendly the seat configuration and space factor was really comfortable. Again on the down side: no mood lighting no hot towel no menu card and plastic spoons and forks is not what I expect from a five-star airline."
+   },
+   {
+    "airline": "United Airlines",
+    "date": "March 2016",
+    "text": "Old aircraft (and it's showing), food inedible, seats are fairly comfortable. The crew were attentive and seemed to genuinely care for passengers' comfort and the purser was apologetic when I complained that my eggs and spinach had a terrible bitter aftertaste. Both flights with United Airlines from Newark to Roat n via Houston departed and landed on time. They charge for Wi-Fi in Business which I think is an outrage."
+   },
+   {
+    "airline": "British Airways",
+    "date": "January 2017",
+    "text": ". The delays, lost baggage and frustrating experience dealing with them really ruined the first part of my holiday. I complained to their customer service team and after a lot of back and forth, they offered a 20 pound travel voucher. Such a horrible experience with this airline, will never fly them again!"
+   }
+  ],
+  "short": "Bad experience",
+  "answer": [
+   "**Poor boarding, food and entertainment.** The plane was parked far away, so boarding was terrible. There were no touchscreens, the food was bad, and the plastic cutlery did not suit a five-star airline [1].",
+   "**Old aircraft, bad food and unfair extra fees.** The aircraft was old and it showed, the food was inedible with a bitter taste, and there was a fee for Wi-Fi in business class [2].",
+   "**Delays, lost baggage and weak compensation.** Delays and lost baggage ruined the start of the passenger's holiday, and the airline offered only a 20 pound voucher after a long time with customer service [3]."
+  ],
+  "meaning": "The seats were good and the crew was kind, but the bad food, the Wi-Fi fee, the delays, the lost baggage and the weak compensation are the main reasons for the dissatisfaction.",
+  "advice": "Improve the food and update the entertainment systems [1, 2]. Solve lost baggage and delay problems faster, with fair compensation [3].",
+  "right": "The information is correct and comes from the same three reviews. But it called these the main reasons, and we only have three reviews, so it is more accurate to say they are some of the reasons.",
+  "decision": "Airlines should first solve the problems that already exist, like lost baggage: support that replies to the passenger and follows the bag until it arrives, and compensation if it takes too long. The other services, like food, entertainment and extra fees, should not be ignored."
+ },
+ {
+  "question": "What problems happened with delays and airport staff?",
+  "reviews": [
+   {
+    "airline": "Frontier Airlines",
+    "date": "October 2018",
+    "text": "This is not my first or second or third problem that we've had been flying on Frontier. Often the flights are delayed, they refuse to communicate with their passengers to explain what is causing the delay or how long the delay will be. I once waited 5 hours at the airport with no one able to answer questions. I was traveling with my two small children and at 11 at night when the airport closed we are forced to get a hotel room. That's unacceptable. I would have made arrangements."
+   },
+   {
+    "airline": "Air Canada",
+    "date": "June 2015",
+    "text": "The service on checking in my bag, going through US customs and moving through security was shocking! There were a maximum of two employees working at any stage and that meant that it took me over 1hr 45min to get through to my gate. Fortunately my flight was delayed but if is hadn't been then I would have missed my flight for sure. The number of staff was abominable and it should not be that poor."
+   },
+   {
+    "airline": "flydubai",
+    "date": "August 2016",
+    "text": "uting on the crew to solve the issue. The worse part was when the passengers inquired about the reason of delay and the staff marked that I am causing the delay! So now it's my mistake. I had no idea the flight was delayed that long because of me. Once I heard that from the host I asked one of the passengers who was arguing with the host if I am the cause of the delay and replied \"this is what the staff claim\". If I am the reason i will have to take any seat rather that causing delay to everyone"
+   }
+  ],
+  "short": "Delays and staff",
+  "answer": [
+   "**Repeated delays and no communication.** The airline did not explain the reason for the delay or how long it would take. One passenger with two small children waited 5 hours without answers, then had to find a hotel when the airport closed [1].",
+   "**Not enough staff and slow procedures.** There were at most two employees at each stage of bag check-in, customs and security. It took 1 hour and 45 minutes to reach the gate [2].",
+   "**Blaming the passenger.** When passengers asked about the delay, the staff said that one passenger was the cause [3]."
+  ],
+  "meaning": "The reviews show a big gap in ground operations: poor organization, not enough staff, no clear communication, and blaming passengers for the delay.",
+  "advice": "Add more airport staff to speed up security screening and bag check-in [2]. Tell passengers the reason and the length of the delay right away, and improve how staff answer questions [1, 3].",
+  "right": "It advised the airline to speed up security screening, but screening is the airport's job, not the airline's. The advice should be about what the airline controls, like check-in, answering questions and how its staff treat passengers.",
+  "decision": "Airlines should keep passengers updated: send a message with the reason and the new time, before they reach the airport if possible, and offer a place to rest if the delay is long. They should also have more staff in busy seasons and train them to solve problems without blaming the passenger."
+ },
+ {
+  "question": "Why was the flight not worth the price?",
+  "reviews": [
+   {
+    "airline": "British Airways",
+    "date": "May 2017",
+    "text": "flight the next day. Wasn't at all happy with the experience overall because of this and for what you would normally pay (over 3,000 when not on sale) it really wasn't worth the hassle for me personally."
+   },
+   {
+    "airline": "Finnair",
+    "date": "April 2015",
+    "text": "I was flying Helsinki-Frankfurt-Helsinki. Considering I paid a high price for it I got absolutely no value for it. To me most of low-cost airlines have better service- no snacks only coffee or blueberry juice for 2.5hr flight. Entertainment doesn't exist legroom was poor and I felt like I overpaid it big time. Definitely never flying with Finnair again."
+   },
+   {
+    "airline": "airBaltic",
+    "date": "January 2013",
+    "text": "A good airline with good value for money. On the downside is their baggage rules 1 bag on a round trip costs approx 60 - same as the airfare. Although they cooperate with SAS and recognises Eurobonus privileges this does not apply to baggage allowance. Ground staff and crew were fantastic."
+   }
+  ],
+  "short": "Price",
+  "answer": [
+   "**The trip did not match the high price.** One passenger felt it was not worth the hassle for a price that is normally over 3,000 when not on sale [1].",
+   "**Fewer services than low-cost airlines.** On Helsinki-Frankfurt-Helsinki there were no snacks, only coffee or juice on a 2.5 hour flight, no entertainment and little legroom, so the passenger felt he overpaid [2].",
+   "**High baggage fees.** One bag on a round trip costs about 60, almost the same as the ticket [3]."
+  ],
+  "meaning": "There is a clear gap between the high price and the quality of the services. Passengers felt they paid a lot for services similar to, or less than, low-cost airlines.",
+  "advice": "Improve the services on longer flights, with entertainment and free snacks, to match the price [2]. Review the high baggage fees so they suit the ticket price [3].",
+  "right": "It did not report the third review correctly. That passenger said the value for money was good and praised the crew and the airport staff. The only complaint was the baggage fee. So we have to check the original reviews and not depend on the assistant 100%.",
+  "decision": "Airlines should make everything clear before the booking is confirmed: the class, the services, the baggage fees and the allowed weight. The services should also match the price, so a passenger who pays more gets better food, entertainment and space."
+ }
+]
